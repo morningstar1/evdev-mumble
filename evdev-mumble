@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+from evdev import InputDevice, categorize, ecodes
+import dbus
+import sys
+import argparse
+
+# Connect to Mumble via D-Bus
+session_bus = dbus.SessionBus()
+
+try:
+    mumble_obj = session_bus.get_object(
+        'net.sourceforge.mumble.mumble',
+        '/'
+    )
+    mumble_interface = dbus.Interface(mumble_obj, 'net.sourceforge.mumble.Mumble')
+    print("Connected to Mumble D-Bus interface")
+except dbus.exceptions.DBusException as e:
+    print(f"Error connecting to Mumble: {e}")
+    print("Make sure Mumble is running and D-Bus is configured")
+    sys.exit(1)
+
+# parse command-line arguments
+parser = argparse.ArgumentParser(description="Send start/stop talking events to Mumble on key presses")
+parser.add_argument(
+    "--device",
+    default="/dev/input/event30",
+    help="Path to the input device to listen on"
+)
+parser.add_argument(
+    "--key",
+    default="KEY_F14",
+    help="The evdev key name that will trigger push-to-talk (e.g. KEY_SPACE, KEY_F14)"
+)
+args = parser.parse_args()
+
+try:
+    key_code = ecodes.ecodes[args.key]
+except KeyError:
+    print(f"Unknown key name '{args.key}'")
+    sys.exit(1)
+
+dev = InputDevice(args.device)
+print(f"Listening on device: {dev}")
+print(f"{args.key} press will send StartTalking, release will send StopTalking")
+
+for event in dev.read_loop():
+    if event.type == ecodes.EV_KEY:
+        key_event = categorize(event)
+        
+        # Check for configured key
+        if key_event.scancode == key_code:
+            if key_event.keystate == 1:  # Key pressed
+                try:
+                    mumble_interface.startTalking()
+                    print(">>> startTalking sent to Mumble")
+                except dbus.exceptions.DBusException as e:
+                    print(f"Error sending StartTalking: {e}")
+            
+            elif key_event.keystate == 0:  # Key released
+                try:
+                    mumble_interface.stopTalking()
+                    print("<<< stopTalking sent to Mumble")
+                except dbus.exceptions.DBusException as e:
+                    print(f"Error sending StopTalking: {e}")
