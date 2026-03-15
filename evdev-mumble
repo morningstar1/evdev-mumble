@@ -3,21 +3,48 @@ from evdev import InputDevice, categorize, ecodes
 import dbus
 import sys
 import argparse
+import time
 
-# Connect to Mumble via D-Bus
-session_bus = dbus.SessionBus()
+class MumbleInterface:
+    def __init__(self):
+        self.connected = False
 
-try:
-    mumble_obj = session_bus.get_object(
-        'net.sourceforge.mumble.mumble',
-        '/'
-    )
-    mumble_interface = dbus.Interface(mumble_obj, 'net.sourceforge.mumble.Mumble')
-    print("Connected to Mumble D-Bus interface")
-except dbus.exceptions.DBusException as e:
-    print(f"Error connecting to Mumble: {e}")
-    print("Make sure Mumble is running and D-Bus is configured")
-    sys.exit(1)
+    def connect(self):
+        if not self.connected:
+            try:
+                session_bus = dbus.SessionBus()
+                mumble_obj = session_bus.get_object(
+                    'net.sourceforge.mumble.mumble',
+                    '/'
+                )
+                self.interface = dbus.Interface(mumble_obj, 'net.sourceforge.mumble.Mumble')
+                print("Connected to Mumble D-Bus interface")
+                self.connected = True
+            except dbus.exceptions.DBusException as e:
+                print(f"Error connecting to Mumble: {e}")
+                print("Make sure Mumble is running and D-Bus is configured")
+                self.connected = False
+        return self.connected
+
+    def start_talking(self):
+        if self.connect():
+            try:
+                self.interface.startTalking()
+                print(">>> startTalking sent to Mumble")
+            except dbus.exceptions.DBusException as e:
+                print(f"Error sending StartTalking: {e}")
+                self.connected = False
+
+    def stop_talking(self):
+        if self.connect():
+            try:
+                self.interface.stopTalking()
+                print("<<< stopTalking sent to Mumble")
+            except dbus.exceptions.DBusException as e:
+                print(f"Error sending StopTalking: {e}")
+                self.connected = False
+
+mumble_interface = MumbleInterface()
 
 # parse command-line arguments
 parser = argparse.ArgumentParser(description="Send start/stop talking events to Mumble on key presses")
@@ -39,26 +66,31 @@ except KeyError:
     print(f"Unknown key name '{args.key}'")
     sys.exit(1)
 
-dev = InputDevice(args.device)
-print(f"Listening on device: {dev}")
-print(f"{args.key} press will send StartTalking, release will send StopTalking")
+while True:
+    try:
+        dev = InputDevice(args.device)
+        print(f"Listening on device: {dev}")
+        print(f"{args.key} press will send StartTalking, release will send StopTalking")
 
-for event in dev.read_loop():
-    if event.type == ecodes.EV_KEY:
-        key_event = categorize(event)
-        
-        # Check for configured key
-        if key_event.scancode == key_code:
-            if key_event.keystate == 1:  # Key pressed
-                try:
-                    mumble_interface.startTalking()
-                    print(">>> startTalking sent to Mumble")
-                except dbus.exceptions.DBusException as e:
-                    print(f"Error sending StartTalking: {e}")
-            
-            elif key_event.keystate == 0:  # Key released
-                try:
-                    mumble_interface.stopTalking()
-                    print("<<< stopTalking sent to Mumble")
-                except dbus.exceptions.DBusException as e:
-                    print(f"Error sending StopTalking: {e}")
+        for event in dev.read_loop():
+            if event.type == ecodes.EV_KEY:
+                key_event = categorize(event)
+                
+                # Check for configured key
+                if key_event.scancode == key_code:
+                    if key_event.keystate == 1:  # Key pressed
+                        try:
+                            mumble_interface.start_talking()
+                            print(">>> startTalking sent to Mumble")
+                        except dbus.exceptions.DBusException as e:
+                            print(f"Error sending StartTalking: {e}")
+                    
+                    elif key_event.keystate == 0:  # Key released
+                        try:
+                            mumble_interface.stop_talking()
+                            print("<<< stopTalking sent to Mumble")
+                        except dbus.exceptions.DBusException as e:
+                            print(f"Error sending StopTalking: {e}")
+    except OSError as e:
+        print(f"Error reading from input device: {e}")
+        time.sleep(5)  # wait before retrying
